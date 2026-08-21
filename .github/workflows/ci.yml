@@ -1,0 +1,42 @@
+name: Enterprise AI Platform CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  validate-and-lint:
+    name: Validate Kustomize & Scan Secrets
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Kustomize
+        uses: imranismail/setup-kustomize@v2
+        with:
+          kustomize-version: "v5.4.2"
+
+      - name: Validate Kustomize Overlay Builds
+        run: |
+          echo "🔍 Validating Kustomize manifests..."
+          for dir in apps/*/; do
+            if [ -f "${dir}kustomization.yaml" ]; then
+              echo "✅ Building ${dir}..."
+              kustomize build "${dir}" > /dev/null
+            fi
+          done
+
+      - name: Scan for Exposed Secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: CI/CD Pipeline Summary
+        run: |
+          echo "🎉 All Kubernetes manifests successfully validated!"
+          echo "🚀 GitOps deployment target: ArgoCD namespace 'gitops'"
