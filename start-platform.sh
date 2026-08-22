@@ -1,46 +1,35 @@
 #!/bin/bash
-# start-platform.sh — Keeps all port-forwards alive automatically
+echo "🚀 Starting AI Platform..."
 
-echo "🚀 Starting AI Platform port-forwards..."
+# Copy proxy to /tmp (in case of reboot)
+cp ~/Internship/week4/ollama_proxy.py /tmp/ollama_proxy.py
+
+# Start Ollama proxy (strips unsupported 'tools' from requests)
+pkill -f "ollama_proxy" 2>/dev/null || true
+sleep 1
+nohup python3 /tmp/ollama_proxy.py > /tmp/ollama_proxy.log 2>&1 &
+echo "✅ Ollama proxy started."
 
 keep_forward() {
-  local name=$1
-  local svc=$2
-  local ns=$3
-  local port=$4
-
+  local name=$1; local svc=$2; local ns=$3; local port=$4
   while true; do
-    echo "[$name] Starting port-forward on localhost:$port..."
     kubectl port-forward svc/$svc -n $ns $port --address=0.0.0.0 >> /tmp/pf-$name.log 2>&1
-    echo "[$name] Port-forward died. Restarting in 3s..."
-    sleep 3
+    sleep 2
   done
 }
 
-# ArgoCD UI  →  http://localhost:8888
-keep_forward "argocd"    "argocd-server"  "gitops"       "8888:80" &
-
-# Open WebUI →  http://localhost:3000
-keep_forward "open-webui" "open-webui"    "ai-platform"  "3000:8080" &
-
-# Grafana    →  http://localhost:3001
-keep_forward "grafana"   "grafana"        "observability" "3001:3000" &
-
-# Prometheus →  http://localhost:9091
-keep_forward "prometheus" "prometheus"    "observability" "9091:9090" &
-
-# Vault UI   →  http://localhost:8200
-keep_forward "vault"     "vault"          "platform"     "8200:8200" &
+keep_forward "argocd"     "argocd-server"  "gitops"       "8888:80"   &
+keep_forward "open-webui" "open-webui"     "ai-platform"  "3000:8080" &
+keep_forward "grafana"    "grafana"        "observability" "3001:3000" &
+keep_forward "prometheus" "prometheus"     "observability" "9091:9090" &
+keep_forward "vault"      "vault"          "platform"     "8200:8200" &
 
 echo ""
-echo "✅ All port-forwards running in background."
+echo "🔗 Open WebUI   → http://localhost:3000  (AI Chat)"
+echo "🔗 Grafana      → http://localhost:3001  (admin / admin)"
+echo "🔗 Prometheus   → http://localhost:9091  (Metrics)"
+echo "🔗 ArgoCD       → http://localhost:8888  (admin / xGPh9uJPAVwsiGQX)"
+echo "🔗 Vault        → http://localhost:8200  (Token: root)"
 echo ""
-echo "   🔗 ArgoCD UI   → http://localhost:8888   (admin / xGPh9uJPAVwsiGQX)"
-echo "   🔗 Open WebUI  → http://localhost:3000   (AI chat interface)"
-echo "   🔗 Grafana     → http://localhost:3001   (monitoring dashboards)"
-echo "   🔗 Prometheus  → http://localhost:9091   (metrics)"
-echo "   🔗 Vault UI    → http://localhost:8200   (secrets manager)"
-echo ""
-echo "Press Ctrl+C to stop all port-forwards."
-
+echo "Press Ctrl+C to stop all."
 wait
