@@ -1,51 +1,41 @@
-import socket
-import threading
+import asyncio
 import json
 
 LISTEN_PORT = 11435
 TARGET_HOST = '127.0.0.1'
 TARGET_PORT = 11434
 
-def handle_client(client_socket):
-    target_socket = None
+async def handle_client(reader, writer):
+    t_writer = None
     try:
-        request_data = bytearray()
-        client_socket.settimeout(2.0)
-
-        # Read HTTP request header
-        while True:
-            try:
-                chunk = client_socket.recv(4096)
-                if not chunk:
-                    break
-                request_data.extend(chunk)
-                if b"\r\n\r\n" in request_data:
-                    break
-            except socket.timeout:
+        header_data = bytearray()
+        while b"\r\n\r\n" not in header_data:
+            chunk = await reader.read(4096)
+            if not chunk:
                 break
+            header_data.extend(chunk)
 
-        if not request_data:
-            client_socket.close()
+        if not header_data:
+            writer.close()
+            await writer.wait_closed()
             return
 
-        header_part, body_part = request_data.split(b"\r\n\r\n", 1)
+        header_part, body_part = header_data.split(b"\r\n\r\n", 1)
 
-        # Check if POST and has Content-Length to read rest of body
-        if request_data.startswith(b"POST"):
+        # Read remaining body for POST requests
+        if header_data.startswith(b"POST"):
             content_length = 0
             for line in header_part.split(b"\r\n"):
                 if line.lower().startswith(b"content-length:"):
                     content_length = int(line.split(b":")[1].strip())
             
             while len(body_part) < content_length:
-                try:
-                    chunk = client_socket.recv(4096)
-                    if not chunk: break
-                    body_part.extend(chunk)
-                except socket.timeout:
+                chunk = await reader.read(4096)
+                if not chunk:
                     break
+                body_part.extend(chunk)
 
-            # Strip 'tools' from POST body
+            # Strip 'tools' from POST payload to avoid 400 errors
             try:
                 data = json.loads(body_part.decode('utf-8'))
                 if isinstance(data, dict) and 'tools' in data:
@@ -65,39 +55,37 @@ def handle_client(client_socket):
 
         full_request = header_part + b"\r\n\r\n" + body_part
 
-        # Connect to real Ollama
-        target_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        target_socket.connect((TARGET_HOST, TARGET_PORT))
-        target_socket.sendall(full_request)
+        # Connect to Ollama target
+        t_reader, t_writer = await asyncio.open_connection(TARGET_HOST, TARGET_PORT)
+        t_writer.write(full_request)
+        await t_writer.drain()
 
-        client_socket.settimeout(None)
-        target_socket.settimeout(None)
-
-        # Relay response back to client immediately
+        # Forward response back to client immediately
         while True:
-            resp_chunk = target_socket.recv(8192)
-            if not resp_chunk:
+            resp = await t_reader.read(8192)
+            if not resp:
                 break
-            client_socket.sendall(resp_chunk)
+            writer.write(resp)
+            await writer.drain()
 
     except Exception:
         pass
     finally:
-        try: client_socket.close()
-        except Exception: pass
-        if target_socket:
-            try: target_socket.close()
+        if t_writer:
+            try:
+                t_writer.close()
+                await t_writer.wait_closed()
             except Exception: pass
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except Exception: pass
 
-def main():
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(('0.0.0.0', LISTEN_PORT))
-    server.listen(128)
-    print(f"Ollama Smart Proxy: 0.0.0.0:{LISTEN_PORT} -> {TARGET_HOST}:{TARGET_PORT}")
-    while True:
-        client, _ = server.accept()
-        threading.Thread(target=handle_client, args=(client,), daemon=True).start()
+async def main():
+    server = await asyncio.start_server(handle_client, '0.0.0.0', LISTEN_PORT)
+    print(f"Async Ollama Proxy running on 0.0.0.0:{LISTEN_PORT} -> {TARGET_HOST}:{TARGET_PORT}")
+    async with server:
+        await server.serve_forever()
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
