@@ -1,7 +1,6 @@
 import socket
 import threading
 import json
-import re
 
 LISTEN_PORT = 11435
 TARGET_HOST = '127.0.0.1'
@@ -11,8 +10,9 @@ def handle_client(client_socket):
     target_socket = None
     try:
         request_data = bytearray()
-        client_socket.settimeout(5.0)
+        client_socket.settimeout(2.0)
 
+        # Read HTTP request header
         while True:
             try:
                 chunk = client_socket.recv(4096)
@@ -20,13 +20,7 @@ def handle_client(client_socket):
                     break
                 request_data.extend(chunk)
                 if b"\r\n\r\n" in request_data:
-                    header_part, body_part = request_data.split(b"\r\n\r\n", 1)
-                    content_length = 0
-                    for line in header_part.split(b"\r\n"):
-                        if line.lower().startswith(b"content-length:"):
-                            content_length = int(line.split(b":")[1].strip())
-                    if len(body_part) >= content_length:
-                        break
+                    break
             except socket.timeout:
                 break
 
@@ -34,9 +28,24 @@ def handle_client(client_socket):
             client_socket.close()
             return
 
-        # Strip 'tools' from POST body to avoid "does not support tools" 400 errors
-        if b"POST" in request_data and b"\r\n\r\n" in request_data:
-            header_part, body_part = request_data.split(b"\r\n\r\n", 1)
+        header_part, body_part = request_data.split(b"\r\n\r\n", 1)
+
+        # Check if POST and has Content-Length to read rest of body
+        if request_data.startswith(b"POST"):
+            content_length = 0
+            for line in header_part.split(b"\r\n"):
+                if line.lower().startswith(b"content-length:"):
+                    content_length = int(line.split(b":")[1].strip())
+            
+            while len(body_part) < content_length:
+                try:
+                    chunk = client_socket.recv(4096)
+                    if not chunk: break
+                    body_part.extend(chunk)
+                except socket.timeout:
+                    break
+
+            # Strip 'tools' from POST body
             try:
                 data = json.loads(body_part.decode('utf-8'))
                 if isinstance(data, dict) and 'tools' in data:
@@ -50,17 +59,21 @@ def handle_client(client_socket):
                         else:
                             new_lines.append(l)
                     header_part = b"\r\n".join(new_lines)
-                    request_data = header_part + b"\r\n\r\n" + new_body
+                    body_part = new_body
             except Exception:
                 pass
 
+        full_request = header_part + b"\r\n\r\n" + body_part
+
+        # Connect to real Ollama
         target_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         target_socket.connect((TARGET_HOST, TARGET_PORT))
-        target_socket.sendall(request_data)
+        target_socket.sendall(full_request)
 
         client_socket.settimeout(None)
         target_socket.settimeout(None)
 
+        # Relay response back to client immediately
         while True:
             resp_chunk = target_socket.recv(8192)
             if not resp_chunk:
