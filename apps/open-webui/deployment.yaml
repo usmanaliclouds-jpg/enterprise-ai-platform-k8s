@@ -31,7 +31,7 @@ spec:
             - name: PORT
               value: "8080"
             - name: OLLAMA_BASE_URL
-              value: "http://192.168.100.9:11435"
+              value: "http://10.42.0.1:11435"
             - name: WEBUI_AUTH
               value: "false"
             - name: OFFLINE_MODE
